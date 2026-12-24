@@ -1,0 +1,102 @@
+# Builds the .deb for KDE neon and attaches it to GitHub Releases.
+#
+# * push / pull request: build and install-test, the .deb is kept as a run artifact
+# * tag v*: also publish a release with the .deb
+# * weekly and by hand: rebuild the latest release for the Plasma currently in
+#   KDE neon, and add the .deb to that release if it is not there yet
+name: deb
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  neon:
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    steps:
+      - name: KDE neon repository
+        run: |
+          apt-get update -q
+          apt-get install -yq --no-install-recommends ca-certificates curl gpg git
+          install -d /etc/apt/keyrings
+          curl -fsSL https://archive.neon.kde.org/public.key | gpg --dearmor -o /etc/apt/keyrings/neon.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/neon.gpg] https://archive.neon.kde.org/user noble main" \
+            > /etc/apt/sources.list.d/neon.list
+          apt-get update -q
+
+      - name: Build dependencies
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
+            cmake g++ make pkg-config dpkg-dev file gettext extra-cmake-modules \
+            qt6-base-dev libkf6coreaddons-dev libkf6i18n-dev libkf6widgetsaddons-dev \
+            libkf6networkmanagerqt-dev libnm-dev plasma-nm
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Use the latest release for scheduled rebuilds
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          tag="$(git tag --list 'v*' --sort=-v:refname | head -n1)"
+          if [ -n "$tag" ]; then git checkout -q "$tag"; echo "building $tag"; fi
+
+      - name: Build
+        run: packaging/deb/build.sh dist
+
+      - name: Install test
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends ./dist/*.deb
+          dpkg -L network-manager-tailscale
+          so="$(dpkg -L network-manager-tailscale | grep 'plasmanetworkmanagement_tailscaleui.so$')"
+          ! ldd "$so" | grep 'not found'
+          # every symbol must resolve against the installed plasma-nm
+          LD_BIND_NOW=1 python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$so"
+          python3 -I /usr/libexec/nm-tailscale-service --help >/dev/null
+          test -f /usr/share/locale/ru/LC_MESSAGES/plasmanetworkmanagement_tailscaleui.mo
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb-neon
+          path: dist/*.deb
+
+  release:
+    needs: neon
+    if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb-neon
+          path: dist
+
+      - name: Publish
+        run: |
+          deb="$(ls dist/*.deb)"
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            gh release create "$GITHUB_REF_NAME" "$deb" --title "$GITHUB_REF_NAME" \
+              --notes "Package for KDE neon: download the .deb and open it, or run \`sudo apt install ./$(basename "$deb")\`."
+            exit 0
+          fi
+          tag="$(gh release view --json tagName -q .tagName 2>/dev/null || true)"
+          [ -n "$tag" ] || { echo "no release yet"; exit 0; }
+          if gh release view "$tag" --json assets -q '.assets[].name' | grep -qxF "$(basename "$deb")"; then
+            echo "$(basename "$deb") is already in $tag"
+          else
+            gh release upload "$tag" "$deb"
+          fi

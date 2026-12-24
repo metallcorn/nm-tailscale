@@ -540,10 +540,16 @@ def guard_plasma_plugin():
     """The Plasma settings page is compiled against plasma-nm's internal
     interface. Bug-fix releases keep it stable; a new minor release may not.
     Disable the plugin then instead of risking a crash in System Settings."""
-    try:
-        with open(os.path.join(STATE_DIR, "plasma-nm.version")) as f:
-            built = f.read().strip()
-    except OSError:
+    # install.sh keeps the version in STATE_DIR, the .deb package in /usr/lib
+    built = None
+    for d in (STATE_DIR, "/usr/lib/nm-tailscale"):
+        try:
+            with open(os.path.join(d, "plasma-nm.version")) as f:
+                built = f.read().strip()
+            break
+        except OSError:
+            pass
+    if not built:
         return
     now = installed_plasma_nm_version()
     if not now or now.split(".")[:2] == built.split(".")[:2]:
@@ -559,8 +565,9 @@ def guard_plasma_plugin():
                     continue
                 log(syslog.LOG_WARNING,
                     "plasma-nm was updated from %s to %s: the Tailscale settings "
-                    "page was disabled until it is rebuilt (run install.sh "
-                    "again). Switching Tailscale on and off keeps working."
+                    "page was disabled until it is rebuilt (install a newer "
+                    "package or run install.sh again). Switching Tailscale on "
+                    "and off keeps working."
                     % (built, now))
 
 

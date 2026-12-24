@@ -45,6 +45,24 @@ stored in the connection are left alone.
 
 ## Install
 
+### KDE neon: package
+
+Download `network-manager-tailscale_*.deb` from
+[Releases](https://github.com/metallcorn/nm-tailscale/releases) and install it:
+
+```
+sudo apt install ./network-manager-tailscale_*.deb
+```
+
+Each package is built for one Plasma release (the version says which, e.g.
+`0.1.0+plasma6.8.4`). After a newer Plasma arrives, the settings page switches
+itself off until you install the package built for it; connecting and
+disconnecting keep working. GitHub rebuilds the package for the current KDE
+neon Plasma every week. To build it yourself on any Debian-based system with
+Plasma 6: `packaging/deb/build.sh` (build dependencies are listed at its top).
+
+### Any distribution: installer
+
 ```
 git clone https://github.com/metallcorn/nm-tailscale
 cd nm-tailscale
