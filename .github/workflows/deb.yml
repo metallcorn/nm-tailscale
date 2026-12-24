@@ -25,13 +25,13 @@ jobs:
     steps:
       - name: KDE neon repository
         run: |
-          apt-get update -q
+          apt-get update -q -o Acquire::Retries=5
           apt-get install -yq --no-install-recommends ca-certificates curl gpg git
           install -d /etc/apt/keyrings
-          curl -fsSL https://archive.neon.kde.org/public.key | gpg --dearmor -o /etc/apt/keyrings/neon.gpg
+          curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors https://archive.neon.kde.org/public.key | gpg --dearmor -o /etc/apt/keyrings/neon.gpg
           echo "deb [signed-by=/etc/apt/keyrings/neon.gpg] https://archive.neon.kde.org/user noble main" \
             > /etc/apt/sources.list.d/neon.list
-          apt-get update -q
+          apt-get update -q -o Acquire::Retries=5
 
       - name: Build dependencies
         run: |
