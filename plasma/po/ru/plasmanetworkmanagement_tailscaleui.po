@@ -1,0 +1,159 @@
+# Russian translation of the Tailscale plugin for plasma-nm.
+# SPDX-License-Identifier: MIT
+msgid ""
+msgstr ""
+"Project-Id-Version: plasmanetworkmanagement_tailscaleui\n"
+"Language: ru\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+#, kde-format
+msgid "This device has to be signed in to Tailscale. Open the sign-in page, sign in with your account and come back: the connection continues on its own."
+msgstr "Чтобы подключиться, нужно войти в Tailscale. Откройте страницу входа, войдите в свою учётную запись и вернитесь: подключение продолжится само."
+
+#, kde-format
+msgid "Open Sign-in Page"
+msgstr "Открыть страницу входа"
+
+#, kde-format
+msgid "Waiting for sign-in…"
+msgstr "Ожидание входа…"
+
+#, kde-format
+msgid "Signed in. The device now has to be approved in the Tailscale admin console."
+msgstr "Вход выполнен. Теперь устройство нужно одобрить в консоли администратора Tailscale."
+
+#, kde-format
+msgid "Signed in."
+msgstr "Вход выполнен."
+
+#, kde-format
+msgid "Exit node"
+msgstr "Выходной узел"
+
+#, kde-format
+msgid "Send all internet traffic of this device through another device of your tailnet."
+msgstr "Направлять весь интернет-трафик этого устройства через другое устройство вашей сети Tailscale."
+
+#, kde-format
+msgid "Use exit node:"
+msgstr "Использовать:"
+
+#, kde-format
+msgid "Allow access to the local network"
+msgstr "Разрешить доступ к локальной сети"
+
+#, kde-format
+msgid "Keep printers, NAS and other devices of the local network reachable while an exit node is used."
+msgstr "Принтеры, NAS и другие устройства локальной сети остаются доступными, пока используется выходной узел."
+
+#, kde-format
+msgid "This device"
+msgstr "Это устройство"
+
+#, kde-format
+msgid "Name of this device in the tailnet. Leave empty to use the computer's host name."
+msgstr "Имя этого устройства в сети Tailscale. Оставьте пустым, чтобы использовать имя компьютера."
+
+#, kde-format
+msgid "Device name:"
+msgstr "Имя устройства:"
+
+#, kde-format
+msgid "Use Tailscale DNS (MagicDNS)"
+msgstr "Использовать DNS Tailscale (MagicDNS)"
+
+#, kde-format
+msgid "Reach other devices by name and use the DNS settings of your tailnet."
+msgstr "Обращаться к другим устройствам по имени и использовать настройки DNS вашей сети Tailscale."
+
+#, kde-format
+msgid "Accept subnet routes from other devices"
+msgstr "Принимать маршруты подсетей от других устройств"
+
+#, kde-format
+msgid "Offer this device as an exit node"
+msgstr "Предлагать это устройство как выходной узел"
+
+#, kde-format
+msgid "Let other devices route their internet traffic through this one. It must also be approved in the Tailscale admin console."
+msgstr "Разрешить другим устройствам направлять интернет-трафик через это. Также нужно одобрить в консоли администратора Tailscale."
+
+#, kde-format
+msgid "Allow Tailscale SSH to this device"
+msgstr "Разрешить Tailscale SSH к этому устройству"
+
+#, kde-format
+msgid "Block incoming connections"
+msgstr "Блокировать входящие подключения"
+
+#, kde-format
+msgid "Other devices cannot connect to this one, but this device can still reach them (\"shields up\")."
+msgstr "Другие устройства не смогут подключиться к этому, но это устройство по-прежнему может подключаться к ним («shields up»)."
+
+#, kde-format
+msgid "Advanced"
+msgstr "Дополнительно"
+
+#, kde-format
+msgid "Tailscale (default)"
+msgstr "Tailscale (по умолчанию)"
+
+#, kde-format
+msgid "URL of a self-hosted coordination server such as Headscale. Changing it signs this device out of its current tailnet."
+msgstr "Адрес собственного сервера координации, например Headscale. При его смене устройство выйдет из текущей сети Tailscale."
+
+#, kde-format
+msgid "Coordination server:"
+msgstr "Сервер координации:"
+
+#, kde-format
+msgctxt "@item:inlistbox no exit node"
+msgid "None"
+msgstr "Нет"
+
+#, kde-format
+msgid "Tailscale is not running on this computer (%1). Install Tailscale and start the tailscaled service to use this connection."
+msgstr "Tailscale не запущен на этом компьютере (%1). Установите Tailscale и запустите службу tailscaled, чтобы пользоваться этим подключением."
+
+#, kde-format
+msgid "This device is not signed in to Tailscale. You will be asked to sign in when you connect."
+msgstr "Это устройство не вошло в Tailscale. Вход будет предложен при подключении."
+
+#, kde-format
+msgid "This device is waiting for approval in the Tailscale admin console."
+msgstr "Это устройство ожидает одобрения в консоли администратора Tailscale."
+
+#, kde-format
+msgid "Signed in as <b>%1</b> in tailnet <b>%2</b>."
+msgstr "Вход выполнен: <b>%1</b> в сети <b>%2</b>."
+
+#, kde-format
+msgid "Signed in as <b>%1</b>."
+msgstr "Вход выполнен: <b>%1</b>."
+
+#, kde-format
+msgctxt "exit node: name (ip)"
+msgid "%1 (%2)"
+msgstr "%1 (%2)"
+
+#, kde-format
+msgctxt "exit node: name (ip), offline"
+msgid "%1 (%2), offline"
+msgstr "%1 (%2), не в сети"
+
+#, kde-format
+msgctxt "exit node that is not in the tailnet right now"
+msgid "%1 (not available)"
+msgstr "%1 (недоступен)"
+
+msgid "Addresses: %1"
+msgstr "Адреса: %1"
+
+msgid "DNS name: %1"
+msgstr "Имя DNS: %1"
+
+msgid "Other devices online: %1 of %2"
+msgstr "Других устройств в сети: %1 из %2"

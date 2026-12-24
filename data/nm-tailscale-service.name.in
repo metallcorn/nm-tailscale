@@ -1,0 +1,5 @@
+[VPN Connection]
+name=tailscale
+service=org.freedesktop.NetworkManager.tailscale
+program=@PROGRAM@
+supports-multiple-connections=false

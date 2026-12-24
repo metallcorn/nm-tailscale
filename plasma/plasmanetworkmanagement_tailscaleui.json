@@ -1,0 +1,19 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "metallcorn"
+            }
+        ],
+        "Category": "VPNService",
+        "Description": "Mesh VPN between your own devices",
+        "Description[ru]": "Mesh-VPN между вашими устройствами",
+        "EnabledByDefault": false,
+        "Icon": "",
+        "License": "MIT",
+        "Name": "Tailscale",
+        "Version": "0.1",
+        "Website": "https://tailscale.com"
+    },
+    "X-NetworkManager-Services": "org.freedesktop.NetworkManager.tailscale"
+}

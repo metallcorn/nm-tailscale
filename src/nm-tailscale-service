@@ -1,0 +1,654 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""
+NetworkManager VPN service plugin for Tailscale.
+
+NetworkManager starts this program when a VPN connection of type
+org.freedesktop.NetworkManager.tailscale is activated. It does not create a
+tunnel itself: tailscaled already owns the tailscale0 interface. The plugin
+only flips Tailscale's "WantRunning" preference (what `tailscale up` /
+`tailscale down` do), waits until the node is online, and reports the
+Tailscale addresses back to NetworkManager, so the connection shows up as
+an ordinary VPN toggle in the desktop's network applet.
+
+Settings saved in the connection (vpn.data, edited in Plasma's network
+settings) are applied as Tailscale preferences before it goes up: exit node,
+MagicDNS, subnet routes, SSH, shields up, device name, coordination server.
+Keys that are not in the connection leave Tailscale's own setting alone.
+
+If the device is not signed in, the plugin starts Tailscale's interactive
+sign-in and asks NetworkManager's secret agent (Plasma) to show the sign-in
+link; the connection continues once the sign-in is done.
+
+Talks to tailscaled through its local API (unix socket), the same interface
+the official CLI and GUI clients use. Falls back to the `tailscale` CLI if the
+socket is unreachable.
+
+Extra modes, not used by NetworkManager:
+  --sync     activate the NetworkManager connection if Tailscale is meant to
+             be running, and disable the Plasma settings page if Plasma was
+             upgraded past the version it was built for (run once at boot by
+             nm-tailscale-sync.service)
+  --status   print what the plugin sees, for troubleshooting
+"""
+
+import ctypes
+import http.client
+import ipaddress
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import syslog
+import time
+
+import gi
+
+gi.require_version("NM", "1.0")
+from gi.repository import GLib, NM  # noqa: E402
+
+SERVICE = "org.freedesktop.NetworkManager.tailscale"
+# NM_TAILSCALE_TEST is only set by tests/run.sh: it points the plugin at a
+# fake tailscaled and lets it outlive the D-Bus caller (normally that caller
+# is NetworkManager, and the plugin must quit when NetworkManager goes away).
+TESTING = bool(os.environ.get("NM_TAILSCALE_TEST"))
+SOCKETS = (
+    os.environ.get("NM_TAILSCALE_SOCKET", "") if TESTING else "",
+    "/run/tailscale/tailscaled.sock",
+    "/var/run/tailscale/tailscaled.sock",
+)
+LOCALAPI_HOST = "local-tailscaled.sock"
+
+CONNECT_TIMEOUT = 45   # seconds to wait for BackendState == Running
+AUTH_URL_TIMEOUT = 20  # seconds to wait for tailscaled to hand out a sign-in URL
+DEFAULT_CONTROL_URL = "https://controlplane.tailscale.com"
+HINT_AUTH_URL = "x-tailscale-auth-url:"
+EXIT_ROUTES = ("0.0.0.0/0", "::/0")
+POLL_CONNECT_MS = 500
+POLL_WATCH_S = 5
+WATCH_GRACE = 3        # consecutive "down" polls before we give up
+
+DEBUG = False
+
+
+def log(prio, msg):
+    syslog.syslog(prio, msg)
+    if DEBUG:
+        print(msg, file=sys.stderr, flush=True)
+
+
+# --------------------------------------------------------------------------
+# tailscaled access
+# --------------------------------------------------------------------------
+
+class TailscaleError(Exception):
+    pass
+
+
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, path, timeout=10):
+        super().__init__(LOCALAPI_HOST, timeout=timeout)
+        self._path = path
+
+    def connect(self):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        s.connect(self._path)
+        self.sock = s
+
+
+def _localapi(method, path, body=None):
+    errors = []
+    for sock in SOCKETS:
+        if not sock or not os.path.exists(sock):
+            continue
+        try:
+            conn = _UnixHTTPConnection(sock)
+            data = json.dumps(body).encode() if body is not None else None
+            headers = {"Host": LOCALAPI_HOST, "Sec-Tailscale": "localapi"}
+            if data is not None:
+                headers["Content-Type"] = "application/json"
+            conn.request(method, "/localapi/v0/" + path, body=data,
+                         headers=headers)
+            resp = conn.getresponse()
+            payload = resp.read()
+            conn.close()
+            if resp.status >= 300:
+                raise TailscaleError("tailscaled %s %s: HTTP %d %s"
+                                     % (method, path, resp.status,
+                                        payload.decode(errors="replace").strip()))
+            return json.loads(payload) if payload else None
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            errors.append("%s: %s" % (sock, e))
+    raise TailscaleError("cannot reach tailscaled (%s)"
+                         % ("; ".join(errors) or "no socket found"))
+
+
+def _cli(*args, timeout=30):
+    # /opt/tailscale: SteamOS installs made with deck-tailscale
+    exe = shutil.which("tailscale") or next(
+        (p for p in ("/usr/bin/tailscale", "/opt/tailscale/tailscale")
+         if os.path.exists(p)), "tailscale")
+    try:
+        r = subprocess.run([exe, *args], capture_output=True, text=True,
+                           timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise TailscaleError("tailscale %s: %s" % (" ".join(args), e))
+    if r.returncode != 0:
+        raise TailscaleError("tailscale %s: %s"
+                             % (" ".join(args), (r.stderr or r.stdout).strip()))
+    return r.stdout
+
+
+def ts_status():
+    try:
+        return _localapi("GET", "status")
+    except TailscaleError as api_err:
+        try:
+            return json.loads(_cli("status", "--json", timeout=10))
+        except (TailscaleError, ValueError):
+            raise api_err
+
+
+def ts_want_running(on):
+    """Equivalent of `tailscale up` / `tailscale down` that keeps all other
+    preferences untouched."""
+    try:
+        _localapi("PATCH", "prefs",
+                  {"WantRunning": bool(on), "WantRunningSet": True})
+    except TailscaleError as api_err:
+        log(syslog.LOG_WARNING, "local API failed (%s), trying CLI" % api_err)
+        _cli("up" if on else "down")
+
+
+def ts_prefs():
+    return _localapi("GET", "prefs")
+
+
+def interface_for(addresses, default="tailscale0"):
+    """Name of the interface that carries one of the Tailscale addresses
+    (tailscaled can be started with a different --tun name)."""
+    try:
+        out = subprocess.run(["ip", "-j", "addr", "show"], capture_output=True,
+                             text=True, timeout=5).stdout
+        wanted = {str(a) for a in addresses}
+        for link in json.loads(out or "[]"):
+            for a in link.get("addr_info", []):
+                if a.get("local") in wanted:
+                    return link["ifname"]
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        pass
+    return default
+
+
+def parse_ips(status):
+    v4, v6 = None, None
+    for raw in (status.get("Self") or {}).get("TailscaleIPs") or \
+            status.get("TailscaleIPs") or []:
+        try:
+            ip = ipaddress.ip_address(raw)
+        except ValueError:
+            continue
+        if ip.version == 4 and v4 is None:
+            v4 = ip
+        elif ip.version == 6 and v6 is None:
+            v6 = ip
+    return v4, v6
+
+
+def vpn_data(connection):
+    """vpn.data of a NetworkManager connection as a dict."""
+    s_vpn = connection.get_setting_vpn() if connection else None
+    data = {}
+    if s_vpn:
+        for key in ("exit-node", "exit-node-allow-lan", "accept-dns",
+                    "accept-routes", "advertise-exit-node", "ssh",
+                    "shields-up", "hostname", "login-server"):
+            value = s_vpn.get_data_item(key)
+            if value is not None:
+                data[key] = value
+    return data
+
+
+def masked_prefs(data, current):
+    """Translate vpn.data into a MaskedPrefs patch for tailscaled.
+    Only keys present in the connection are touched."""
+    patch = {}
+
+    def put(field, value):
+        patch[field] = value
+        patch[field + "Set"] = True
+
+    for key, field in (("accept-dns", "CorpDNS"),
+                       ("accept-routes", "RouteAll"),
+                       ("ssh", "RunSSH"),
+                       ("shields-up", "ShieldsUp"),
+                       ("exit-node-allow-lan", "ExitNodeAllowLANAccess")):
+        if key in data:
+            put(field, data[key] == "yes")
+
+    if "hostname" in data:
+        put("Hostname", data["hostname"].strip())
+
+    exit_node = data.get("exit-node")
+    if exit_node is not None:
+        put("ExitNodeIP", exit_node.strip())
+        put("ExitNodeID", "")
+
+    if "advertise-exit-node" in data:
+        # tailscaled refuses to use an exit node and offer one at once
+        offer = data["advertise-exit-node"] == "yes" and not (exit_node or "").strip()
+        routes = [r for r in (current.get("AdvertiseRoutes") or [])
+                  if r not in EXIT_ROUTES]
+        if offer:
+            routes += list(EXIT_ROUTES)
+        if sorted(routes) != sorted(current.get("AdvertiseRoutes") or []):
+            put("AdvertiseRoutes", routes)
+
+    server = (data.get("login-server") or "").strip().rstrip("/")
+    if server and server != (current.get("ControlURL") or DEFAULT_CONTROL_URL).rstrip("/"):
+        put("ControlURL", server)
+
+    return patch
+
+
+def ts_apply_settings(data):
+    """Returns True if the coordination server changed (needs a new sign-in)."""
+    if not data:
+        return False
+    current = ts_prefs() or {}
+    patch = masked_prefs(data, current)
+    if not patch:
+        return False
+    _localapi("PATCH", "prefs", patch)
+    log(syslog.LOG_INFO, "applied settings: %s"
+        % ", ".join(k for k in patch if not k.endswith("Set")))
+    return "ControlURL" in patch
+
+
+def ts_start_login():
+    _localapi("POST", "login-interactive")
+
+
+# libnm's nm_vpn_service_plugin_secrets_required() takes a NULL-terminated
+# string array, but its GObject-Introspection data declares a single string,
+# so PyGObject cannot call it correctly. Call the C function directly.
+_libnm = None
+
+
+def secrets_required(plugin, message, hints):
+    global _libnm
+    if _libnm is None:
+        _libnm = ctypes.CDLL("libnm.so.0")
+        fn = _libnm.nm_vpn_service_plugin_secrets_required
+        fn.argtypes = [ctypes.c_void_p, ctypes.c_char_p,
+                       ctypes.POINTER(ctypes.c_char_p)]
+        fn.restype = None
+        get_ptr = ctypes.pythonapi.PyCapsule_GetPointer
+        get_ptr.restype = ctypes.c_void_p
+        get_ptr.argtypes = [ctypes.py_object, ctypes.c_char_p]
+    gobj = ctypes.pythonapi.PyCapsule_GetPointer(plugin.__gpointer__, None)
+    arr = (ctypes.c_char_p * (len(hints) + 1))(
+        *[h.encode() for h in hints], None)
+    _libnm.nm_vpn_service_plugin_secrets_required(gobj, message.encode(), arr)
+
+
+# --------------------------------------------------------------------------
+# NetworkManager plugin
+# --------------------------------------------------------------------------
+
+def _plugin_error(code, msg):
+    return GLib.Error.new_literal(NM.VpnPluginError.quark(), msg, code)
+
+
+class TailscalePlugin(NM.VpnServicePlugin):
+
+    def __init__(self, bus_name):
+        super().__init__(service_name=bus_name, watch_peer=not TESTING)
+        self._timer = 0
+        self._deadline = 0.0
+        self._bad_polls = 0
+        self._connected = False
+        self._interactive = False
+        self._login_started = False
+        self._auth_url = ""
+
+    # ---- vfuncs ----------------------------------------------------------
+
+    # need_secrets is deliberately not implemented: Tailscale keeps its own
+    # credentials, and without the vfunc libnm answers "no secrets needed".
+    # (Overriding it from Python is broken: the GI binding mis-declares its
+    # out-parameter.)
+
+    def do_connect(self, connection):
+        return self._start(connection, interactive=False)
+
+    def do_connect_interactive(self, connection, details):
+        return self._start(connection, interactive=True)
+
+    def do_new_secrets(self, connection):
+        # The secret agent's sign-in dialog was closed: check again.
+        log(syslog.LOG_INFO, "sign-in dialog closed, checking Tailscale again")
+        self._stop_timer()
+        self._deadline = time.monotonic() + CONNECT_TIMEOUT
+        self._timer = GLib.timeout_add(POLL_CONNECT_MS, self._poll_connect)
+        return True
+
+    def _start(self, connection, interactive):
+        self._stop_timer()
+        self._connected = False
+        self._interactive = interactive
+        self._login_started = False
+        self._auth_url = ""
+        try:
+            relogin = ts_apply_settings(vpn_data(connection))
+            ts_want_running(True)
+            if relogin:
+                ts_start_login()
+                self._login_started = True
+        except TailscaleError as e:
+            log(syslog.LOG_ERR, str(e))
+            raise _plugin_error(NM.VpnPluginError.LAUNCHFAILED, str(e))
+        log(syslog.LOG_INFO, "Tailscale requested up, waiting for it to connect")
+        self._deadline = time.monotonic() + CONNECT_TIMEOUT
+        self._timer = GLib.timeout_add(POLL_CONNECT_MS, self._poll_connect)
+        return True
+
+    def do_disconnect(self):
+        self._stop_timer()
+        self._connected = False
+        try:
+            ts_want_running(False)
+            log(syslog.LOG_INFO, "Tailscale is down")
+        except TailscaleError as e:
+            # Report success anyway: NetworkManager should not get stuck in
+            # "disconnecting" because tailscaled is gone.
+            log(syslog.LOG_WARNING, "could not stop Tailscale: %s" % e)
+        return True
+
+    # ---- helpers ---------------------------------------------------------
+
+    def _stop_timer(self):
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = 0
+
+    def _fail(self, msg):
+        log(syslog.LOG_ERR, msg)
+        self._stop_timer()
+        self.failure(NM.VpnPluginFailure.CONNECT_FAILED)
+        return GLib.SOURCE_REMOVE
+
+    def _poll_connect(self):
+        try:
+            st = ts_status()
+        except TailscaleError as e:
+            if time.monotonic() > self._deadline:
+                self._timer = 0
+                return self._fail(str(e))
+            return GLib.SOURCE_CONTINUE
+
+        state = st.get("BackendState", "")
+        if state == "NeedsMachineAuth":
+            self._timer = 0
+            return self._fail("this device is waiting for approval in the "
+                              "Tailscale admin console")
+        if state == "NeedsLogin":
+            return self._handle_login(st)
+
+        v4, v6 = parse_ips(st)
+        if state != "Running" or not (v4 or v6):
+            if time.monotonic() > self._deadline:
+                self._timer = 0
+                return self._fail("Tailscale did not come up within %ds "
+                                  "(state: %s)" % (CONNECT_TIMEOUT,
+                                                   state or "unknown"))
+            return GLib.SOURCE_CONTINUE
+
+        self._timer = 0
+        self._report_config(v4, v6)
+        self._connected = True
+        self._bad_polls = 0
+        self._timer = GLib.timeout_add_seconds(POLL_WATCH_S, self._poll_watch)
+        return GLib.SOURCE_REMOVE
+
+    def _handle_login(self, st):
+        url = st.get("AuthURL") or ""
+        if not self._interactive:
+            self._timer = 0
+            return self._fail("Tailscale is not logged in: connect from the "
+                              "network applet to sign in, or run "
+                              "`sudo tailscale up`")
+        if not url:
+            if not self._login_started:
+                try:
+                    ts_start_login()
+                except TailscaleError as e:
+                    self._timer = 0
+                    return self._fail("cannot start Tailscale sign-in: %s" % e)
+                self._login_started = True
+                self._deadline = time.monotonic() + AUTH_URL_TIMEOUT
+            elif time.monotonic() > self._deadline:
+                self._timer = 0
+                return self._fail("Tailscale did not provide a sign-in link")
+            return GLib.SOURCE_CONTINUE
+
+        # Ask the secret agent (Plasma) to show the link; wait for NewSecrets.
+        self._timer = 0
+        self._auth_url = url
+        log(syslog.LOG_INFO, "sign-in needed, asking the desktop to show %s"
+            % url)
+        secrets_required(self, "Sign in to Tailscale", [HINT_AUTH_URL + url])
+        return GLib.SOURCE_REMOVE
+
+    def _report_config(self, v4, v6):
+        iface = interface_for([a for a in (v4, v6) if a])
+        log(syslog.LOG_INFO, "Tailscale is up on %s: %s"
+            % (iface, ", ".join(str(a) for a in (v4, v6) if a)))
+
+        # NetworkManager drops a VPN that reports no gateway. A mesh has none,
+        # so report our own address. NetworkManager adds a host route for it
+        # via the uplink, but the kernel's local table is looked up first, so
+        # that route is never used.
+        if v4 is not None:
+            gateway = GLib.Variant("u", int.from_bytes(v4.packed, sys.byteorder))
+        else:
+            gateway = GLib.Variant("ay", v6.packed)
+        self.set_config(GLib.Variant("a{sv}", {
+            "tundev": GLib.Variant("s", iface),
+            "gateway": gateway,
+            "has-ip4": GLib.Variant("b", v4 is not None),
+            "has-ip6": GLib.Variant("b", v6 is not None),
+        }))
+        if v4 is not None:
+            self.set_ip4_config(GLib.Variant("a{sv}", {
+                # NetworkManager wants IPv4 addresses in network byte order
+                "address": GLib.Variant(
+                    "u", int.from_bytes(v4.packed, sys.byteorder)),
+                "prefix": GLib.Variant("u", 32),
+                "never-default": GLib.Variant("b", True),
+            }))
+        if v6 is not None:
+            self.set_ip6_config(GLib.Variant("a{sv}", {
+                "address": GLib.Variant("ay", v6.packed),
+                "prefix": GLib.Variant("u", 128),
+                "never-default": GLib.Variant("b", True),
+            }))
+
+    def _poll_watch(self):
+        """Mirror `tailscale down` (or a dead tailscaled) done outside of
+        NetworkManager, so the applet does not show a stale "connected"."""
+        try:
+            state = ts_status().get("BackendState", "")
+            down = state in ("Stopped", "NeedsLogin", "NeedsMachineAuth",
+                             "NoState")
+        except TailscaleError:
+            state, down = "unreachable", True
+
+        self._bad_polls = self._bad_polls + 1 if down else 0
+        if self._bad_polls >= WATCH_GRACE:
+            self._timer = 0
+            self._connected = False
+            log(syslog.LOG_INFO, "Tailscale went down outside of "
+                "NetworkManager (state: %s)" % state)
+            self.failure(NM.VpnPluginFailure.CONNECT_FAILED)
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
+
+
+# --------------------------------------------------------------------------
+# --sync / --status
+# --------------------------------------------------------------------------
+
+def nm_connections():
+    """UUIDs and names of NetworkManager connections that use this plugin."""
+    client = NM.Client.new(None)
+    found = []
+    for c in client.get_connections():
+        s_vpn = c.get_setting_vpn()
+        if s_vpn and s_vpn.get_service_type() == SERVICE:
+            active = any(a.get_uuid() == c.get_uuid()
+                         for a in client.get_active_connections())
+            found.append((c.get_uuid(), c.get_id(), active))
+    return found
+
+
+STATE_DIR = "/var/lib/nm-tailscale"
+UI_PLUGIN = "plasmanetworkmanagement_tailscaleui.so"
+
+
+def installed_plasma_nm_version():
+    for cmd in (["pacman", "-Q", "plasma-nm"],
+                ["dpkg-query", "-W", "-f=${Version}", "plasma-nm"],
+                ["rpm", "-q", "--qf", "%{VERSION}", "plasma-nm"]):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if r.returncode == 0 and r.stdout.strip():
+            v = r.stdout.split()[-1]
+            v = v.split(":", 1)[-1]                 # dpkg epoch
+            for sep in ("-", "+", "~"):
+                v = v.split(sep, 1)[0]
+            return v
+    return None
+
+
+def guard_plasma_plugin():
+    """The Plasma settings page is compiled against plasma-nm's internal
+    interface. Bug-fix releases keep it stable; a new minor release may not.
+    Disable the plugin then instead of risking a crash in System Settings."""
+    try:
+        with open(os.path.join(STATE_DIR, "plasma-nm.version")) as f:
+            built = f.read().strip()
+    except OSError:
+        return
+    now = installed_plasma_nm_version()
+    if not now or now.split(".")[:2] == built.split(".")[:2]:
+        return
+    for root in ("/usr/lib", "/usr/lib64", "/usr/local/lib", STATE_DIR):
+        for dirpath, _, files in os.walk(root):
+            if UI_PLUGIN in files and dirpath.endswith("plasma/network/vpn"):
+                path = os.path.join(dirpath, UI_PLUGIN)
+                try:
+                    os.replace(path, path + ".disabled")
+                except OSError as e:
+                    log(syslog.LOG_WARNING, "cannot disable %s: %s" % (path, e))
+                    continue
+                log(syslog.LOG_WARNING,
+                    "plasma-nm was updated from %s to %s: the Tailscale settings "
+                    "page was disabled until it is rebuilt (run install.sh "
+                    "again). Switching Tailscale on and off keeps working."
+                    % (built, now))
+
+
+def cmd_sync():
+    """At boot tailscaled restores its last state on its own. If it is meant
+    to be running, bring the NetworkManager connection up as well, so the
+    applet matches reality."""
+    guard_plasma_plugin()
+    want = None
+    for _ in range(30):
+        try:
+            want = bool(ts_prefs().get("WantRunning"))
+            break
+        except TailscaleError:
+            time.sleep(2)
+    if want is None:
+        log(syslog.LOG_WARNING, "sync: tailscaled not reachable, nothing to do")
+        return 0
+    if not want:
+        return 0
+    conns = nm_connections()
+    if not conns or any(active for _, _, active in conns):
+        return 0
+    uuid, name, _ = conns[0]
+    log(syslog.LOG_INFO, "sync: Tailscale is set to run, activating '%s'"
+        % name)
+    r = subprocess.run(["nmcli", "--wait", "60", "connection", "up",
+                        "uuid", uuid], capture_output=True, text=True)
+    if r.returncode != 0:
+        log(syslog.LOG_WARNING, "sync: %s" % (r.stderr or r.stdout).strip())
+    return 0
+
+
+def cmd_status():
+    try:
+        st = ts_status()
+        v4, v6 = parse_ips(st)
+        print("tailscaled:   %s" % st.get("BackendState"))
+        print("addresses:    %s" % ", ".join(str(a) for a in (v4, v6) if a))
+        print("interface:    %s" % interface_for([a for a in (v4, v6) if a]))
+    except TailscaleError as e:
+        print("tailscaled:   %s" % e)
+    try:
+        for uuid, name, active in nm_connections():
+            print("NM profile:   %s (%s)%s"
+                  % (name, uuid, "  [active]" if active else ""))
+    except GLib.Error as e:
+        print("NM profile:   %s" % e.message)
+    return 0
+
+
+def main(argv):
+    global DEBUG
+    syslog.openlog("nm-tailscale", syslog.LOG_PID, syslog.LOG_DAEMON)
+
+    bus_name = SERVICE
+    args = list(argv[1:])
+    while args:
+        a = args.pop(0)
+        if a == "--bus-name" and args:
+            bus_name = args.pop(0)
+        elif a.startswith("--bus-name="):
+            bus_name = a.split("=", 1)[1]
+        elif a == "--debug":
+            DEBUG = True
+        elif a == "--sync":
+            return cmd_sync()
+        elif a == "--status":
+            return cmd_status()
+        elif a in ("-h", "--help"):
+            print(__doc__.strip())
+            return 0
+    DEBUG = DEBUG or bool(os.environ.get("NM_VPN_LOG_LEVEL"))
+
+    plugin = TailscalePlugin(bus_name)
+    try:
+        plugin.init(None)
+    except GLib.Error as e:
+        log(syslog.LOG_ERR, "cannot register %s on D-Bus: %s"
+            % (bus_name, e.message))
+        return 1
+
+    loop = GLib.MainLoop()
+    plugin.connect("quit", lambda *_: loop.quit())
+    log(syslog.LOG_DEBUG, "plugin ready as %s" % bus_name)
+    loop.run()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

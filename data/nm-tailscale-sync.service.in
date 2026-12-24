@@ -1,0 +1,11 @@
+[Unit]
+Description=Show Tailscale's state in NetworkManager at boot
+After=NetworkManager.service tailscaled.service
+Wants=NetworkManager.service
+
+[Service]
+Type=exec
+ExecStart=@PROGRAM@ --sync
+
+[Install]
+WantedBy=multi-user.target
