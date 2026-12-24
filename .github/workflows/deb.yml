@@ -40,7 +40,7 @@ jobs:
             qt6-base-dev libkf6coreaddons-dev libkf6i18n-dev libkf6widgetsaddons-dev \
             libkf6networkmanagerqt-dev libnm-dev plasma-nm
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -67,7 +67,7 @@ jobs:
           # the Docker image skips /usr/share/locale on install, so look in the package
           dpkg-deb -c dist/*.deb | grep -q 'locale/ru/LC_MESSAGES/plasmanetworkmanagement_tailscaleui.mo$'
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: deb-neon
           path: dist/*.deb
@@ -82,7 +82,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: deb-neon
           path: dist
