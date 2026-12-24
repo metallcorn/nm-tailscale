@@ -27,9 +27,15 @@ VER="$(plasma_nm_version)"
 SRC="$ROOT/build/plasma-nm-$VER"
 if [ ! -f "$SRC/libs/editor/vpnuiplugin.h" ]; then
   echo ":: fetching plasma-nm $VER headers"
-  rm -rf "$SRC"
-  git -c advice.detachedHead=false clone -q --depth 1 \
-    --branch "v$VER" https://invent.kde.org/plasma/plasma-nm.git "$SRC"
+  ok=0
+  # invent.kde.org refuses some networks (CI runners): fall back to KDE's GitHub mirror
+  for url in https://invent.kde.org/plasma/plasma-nm.git https://github.com/KDE/plasma-nm.git; do
+    rm -rf "$SRC"
+    if git -c advice.detachedHead=false clone -q --depth 1 --branch "v$VER" "$url" "$SRC"; then
+      ok=1; break
+    fi
+  done
+  [ "$ok" = 1 ] || { echo "cannot fetch plasma-nm $VER sources" >&2; exit 1; }
 fi
 echo "$VER" > "$ROOT/build/plasma-nm.version"
 
