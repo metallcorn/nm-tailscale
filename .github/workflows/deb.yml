@@ -55,11 +55,12 @@ jobs:
         run: packaging/deb/build.sh dist
 
       - name: Install test
+        shell: bash -ex {0}
         run: |
           DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends ./dist/*.deb
           dpkg -L network-manager-tailscale
           so="$(dpkg -L network-manager-tailscale | grep 'plasmanetworkmanagement_tailscaleui.so$')"
-          ! ldd "$so" | grep 'not found'
+          if ldd "$so" | grep 'not found'; then exit 1; fi
           # every symbol must resolve against the installed plasma-nm
           LD_BIND_NOW=1 python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$so"
           python3 -I /usr/libexec/nm-tailscale-service --help >/dev/null
