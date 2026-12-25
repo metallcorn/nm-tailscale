@@ -54,12 +54,16 @@ Download `network-manager-tailscale_*.deb` from
 sudo apt install ./network-manager-tailscale_*.deb
 ```
 
+The package adds its apt repository (https://metallcorn.github.io/nm-tailscale),
+so later versions arrive through Discover and `apt upgrade` like any other
+update. Removing the package keeps the repository; `apt purge` removes it too.
+
 Each package is built for one Plasma release (the version says which, e.g.
-`0.1.0+plasma6.8.4`). After a newer Plasma arrives, the settings page switches
-itself off until you install the package built for it; connecting and
-disconnecting keep working. GitHub rebuilds the package for the current KDE
-neon Plasma every week. To build it yourself on any Debian-based system with
-Plasma 6: `packaging/deb/build.sh` (build dependencies are listed at its top).
+`0.1.1+plasma6.8.4`). GitHub rebuilds it every week for the Plasma in KDE neon.
+If Plasma arrives before the matching package, the settings page switches
+itself off until the update is installed; connecting and disconnecting keep
+working. To build the package yourself on a Debian-based system with Plasma 6:
+`packaging/deb/build.sh` (build dependencies are listed at its top).
 
 ### Any distribution: installer
 

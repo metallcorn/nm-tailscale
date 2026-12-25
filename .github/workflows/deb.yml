@@ -1,9 +1,10 @@
-# Builds the .deb for KDE neon and attaches it to GitHub Releases.
+# Builds the .deb for KDE neon, attaches it to GitHub Releases and publishes it
+# in the apt repository on GitHub Pages (gh-pages branch).
 #
 # * push / pull request: build and install-test, the .deb is kept as a run artifact
-# * tag v*: also publish a release with the .deb
+# * tag v*: also publish a release and add the .deb to the apt repository
 # * weekly and by hand: rebuild the latest release for the Plasma currently in
-#   KDE neon, and add the .deb to that release if it is not there yet
+#   KDE neon, and add the .deb to that release and the apt repository if it is new
 name: deb
 
 on:
@@ -102,3 +103,63 @@ jobs:
           else
             gh release upload "$tag" "$deb"
           fi
+
+  apt:
+    needs: neon
+    if: github.event_name != 'pull_request' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency: apt-repository
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: deb-neon
+          path: dist
+
+      - name: Publish to the apt repository (gh-pages)
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          sudo apt-get install -yq --no-install-recommends apt-utils >/dev/null
+          packaging/apt/publish.sh dist
+
+  apt-check:
+    needs: [neon, apt]
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: deb-neon
+          path: dist
+
+      - name: Install from the published repository, as a user would
+        shell: bash -ex {0}
+        run: |
+          apt-get update -q -o Acquire::Retries=5
+          apt-get install -yq --no-install-recommends ca-certificates curl gpg
+          install -d /etc/apt/keyrings
+          curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors https://archive.neon.kde.org/public.key \
+            | gpg --dearmor -o /etc/apt/keyrings/neon.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/neon.gpg] https://archive.neon.kde.org/user noble main" \
+            > /etc/apt/sources.list.d/neon.list
+          site=https://metallcorn.github.io/nm-tailscale
+          curl -fsSL -o /etc/apt/keyrings/nm-tailscale-archive-keyring.gpg $site/nm-tailscale-archive-keyring.gpg
+          curl -fsSL -o /etc/apt/sources.list.d/nm-tailscale.sources $site/nm-tailscale.sources
+          want="$(dpkg-deb -f dist/*.deb Version)"
+          # GitHub Pages takes a few minutes to deploy
+          for i in $(seq 1 30); do
+            apt-get update -q -o Acquire::Retries=3 >/dev/null 2>&1 || true
+            [ "$(apt-cache policy network-manager-tailscale | awk '/Candidate:/{print $2}')" = "$want" ] && break
+            sleep 20
+          done
+          apt-cache policy network-manager-tailscale
+          DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends "network-manager-tailscale=$want"
+          # the package's own copy of the repository settings keeps apt working
+          apt-get update -q 2>&1 | tee update.log
+          ! grep -E '^(W|E):' update.log

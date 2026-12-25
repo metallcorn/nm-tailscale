@@ -9,7 +9,7 @@
 #
 # Needs: git cmake g++ make pkg-config dpkg-dev extra-cmake-modules qt6-base-dev
 #        libkf6coreaddons-dev libkf6i18n-dev libkf6widgetsaddons-dev
-#        libkf6networkmanagerqt-dev libnm-dev plasma-nm gettext
+#        libkf6networkmanagerqt-dev libnm-dev plasma-nm gettext gpg
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$(mkdir -p "${1:-$ROOT/build/deb}" && cd "${1:-$ROOT/build/deb}" && pwd)"
@@ -44,6 +44,15 @@ install -D -m 0644 "$ROOT/data/nm-tailscale-service.conf" \
   "$PKG/usr/share/dbus-1/system.d/nm-tailscale-service.conf"
 install -D -m 0644 "$ROOT/build/plasma-nm.version" "$PKG/usr/lib/nm-tailscale/plasma-nm.version"
 install -D -m 0644 "$ROOT/LICENSE" "$PKG/usr/share/doc/$NAME/copyright"
+# the apt repository, so updates arrive with the system's (Discover, apt).
+# Both are conffiles: they stay after removal (the repository keeps working)
+# and go on purge.
+install -D -m 0644 "$ROOT/packaging/apt/nm-tailscale.sources" \
+  "$PKG/etc/apt/sources.list.d/nm-tailscale.sources"
+install -d "$PKG/etc/apt/keyrings"
+gpg --dearmor < "$ROOT/packaging/apt/nm-tailscale-archive-keyring.asc" \
+  > "$PKG/etc/apt/keyrings/nm-tailscale-archive-keyring.gpg"
+chmod 0644 "$PKG/etc/apt/keyrings/nm-tailscale-archive-keyring.gpg"
 install -D -m 0644 "$ROOT/README.md" "$PKG/usr/share/doc/$NAME/README.md"
 strip --strip-unneeded "$so"
 
@@ -75,6 +84,9 @@ Description: Tailscale as a NetworkManager VPN connection
  release it is switched off until a package built for that release is
  installed; connecting and disconnecting keep working meanwhile.
 EOF
+
+printf '%s\n' /etc/apt/sources.list.d/nm-tailscale.sources \
+  /etc/apt/keyrings/nm-tailscale-archive-keyring.gpg > "$PKG/DEBIAN/conffiles"
 
 cat > "$PKG/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
