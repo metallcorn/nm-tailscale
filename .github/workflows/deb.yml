@@ -149,10 +149,11 @@ jobs:
           echo "deb [signed-by=/etc/apt/keyrings/neon.gpg] https://archive.neon.kde.org/user noble main" \
             > /etc/apt/sources.list.d/neon.list
           site=https://metallcorn.github.io/nm-tailscale
-          curl -fsSL -o /etc/apt/keyrings/nm-tailscale-archive-keyring.gpg $site/nm-tailscale-archive-keyring.gpg
-          curl -fsSL -o /etc/apt/sources.list.d/nm-tailscale.sources $site/nm-tailscale.sources
-          want="$(dpkg-deb -f dist/*.deb Version)"
           # GitHub Pages takes a few minutes to deploy
+          for f in keyrings/nm-tailscale-archive-keyring.gpg sources.list.d/nm-tailscale.sources; do
+            curl -fsSL --retry 30 --retry-delay 20 --retry-all-errors -o "/etc/apt/$f" "$site/$(basename "$f")"
+          done
+          want="$(dpkg-deb -f dist/*.deb Version)"
           for i in $(seq 1 30); do
             apt-get update -q -o Acquire::Retries=3 >/dev/null 2>&1 || true
             [ "$(apt-cache policy network-manager-tailscale | awk '/Candidate:/{print $2}')" = "$want" ] && break
