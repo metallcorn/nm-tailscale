@@ -1,1 +1,16 @@
-<!DOCTYPE html><title>nm-tailscale</title><p>The apt repository is being set up.
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><title>nm-tailscale apt repository</title>
+<body style="font-family:sans-serif;max-width:46em;margin:2em auto;line-height:1.5">
+<h1>nm-tailscale apt repository</h1>
+<p>Packages of <a href="https://github.com/metallcorn/nm-tailscale">nm-tailscale</a> for KDE neon.
+Installing the package from <a href="https://github.com/metallcorn/nm-tailscale/releases">Releases</a>
+adds this repository, so updates then arrive through Discover. To add it by hand:</p>
+<pre>
+sudo install -d /etc/apt/keyrings
+sudo curl -fsSL -o /etc/apt/keyrings/nm-tailscale-archive-keyring.gpg \
+  https://metallcorn.github.io/nm-tailscale/nm-tailscale-archive-keyring.gpg
+sudo curl -fsSL -o /etc/apt/sources.list.d/nm-tailscale.sources \
+  https://metallcorn.github.io/nm-tailscale/nm-tailscale.sources
+sudo apt update &amp;&amp; sudo apt install network-manager-tailscale
+</pre>
+</body></html>

@@ -1,0 +1,25 @@
+Package: network-manager-tailscale
+Architecture: amd64
+Version: 0.1.1+plasma6.8.4
+Priority: optional
+Section: net
+Maintainer: metallcorn <7453436+metallcorn@users.noreply.github.com>
+Installed-Size: 304
+Depends: network-manager, python3, python3-gi, gir1.2-nm-1.0, plasma-nm (>= 4:6.8.4), kf6-kcoreaddons (>= 6.33.0), kf6-ki18n (>= 6.33.0), kf6-kwidgetsaddons (>= 6.33.0), kf6-networkmanager-qt (>= 6.33.0), libc6 (>= 2.14), libstdc++6 (>= 5), qt6-base (>= 6.12.0)
+Recommends: tailscale
+Filename: pool/main/network-manager-tailscale_0.1.1+plasma6.8.4_amd64.deb
+Size: 49464
+MD5sum: 6200e93e5638635ff87e62324a8da8b1
+SHA1: db0e1d6784ab044244f37260ee4cda8e4ea40345
+SHA256: dbd2b3bc9457363eda7bbcf4e12bb7bc95e309ef09b4301cb64f7f1df30bfa32
+SHA512: bb87d45a82fae53d949539d4dab7c81ea8c7db235c925ac26f4d2b0fa493bfd2b904c3abf99b068f3fe68314c8ad9d68e0b99457cfc0f00740089b18af81484a
+Homepage: https://github.com/metallcorn/nm-tailscale
+Description: Tailscale as a NetworkManager VPN connection
+ Create, configure, sign in to and switch Tailscale from Plasma's network
+ settings and applet, like any other VPN. Drives the tailscaled service
+ (from the tailscale package) through its local API.
+ .
+ The Plasma settings page is built for plasma-nm 6.8.4. After a newer Plasma
+ release it is switched off until a package built for that release is
+ installed; connecting and disconnecting keep working meanwhile.
+

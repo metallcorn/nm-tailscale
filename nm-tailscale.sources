@@ -1,0 +1,6 @@
+# nm-tailscale: updates for network-manager-tailscale (https://github.com/metallcorn/nm-tailscale)
+Types: deb
+URIs: https://metallcorn.github.io/nm-tailscale
+Suites: noble
+Components: main
+Signed-By: /etc/apt/keyrings/nm-tailscale-archive-keyring.gpg

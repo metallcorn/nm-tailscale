@@ -1,0 +1,20 @@
+Architectures: amd64
+Codename: noble
+Components: main
+Date: Fri, 25 Dec 2026 12:41:24 +0000
+Description: Tailscale as a NetworkManager VPN connection, for KDE neon
+Label: nm-tailscale
+Origin: nm-tailscale
+Suite: noble
+MD5Sum:
+ afe4f6a4f3eeba1c46ed994e4d2570c1             1397 main/binary-amd64/Packages
+ 9755618bd970cef9a128aa763790d314              812 main/binary-amd64/Packages.gz
+SHA1:
+ 0e719b4ecaa71c879fe62bc7a2f860e020702dfa             1397 main/binary-amd64/Packages
+ 0682824cfbd5cac3ba57aefcadf704d8d89466da              812 main/binary-amd64/Packages.gz
+SHA256:
+ f4f56336b6203fba4f968064796947da88d37e2348093e65c5a2786dac0d11bd             1397 main/binary-amd64/Packages
+ b26694ff2c2ae24da63605632ed3c9528b880df830c9a9687417bf2ecca850eb              812 main/binary-amd64/Packages.gz
+SHA512:
+ da609531501a4872b53f1e992c12f95f9e1729eb4cbf71f952dcc1342f697381d4abc5b9c96bf45ed626a074e6fca6d1d06c5e64e6b15bd45327f89393aada2a             1397 main/binary-amd64/Packages
+ 556c2d2959bb203306f24685973a776f07bd1cc20d00870b6bf4e22fdbae65467c53e614ef77ca4e70567bf6052ba327a11430a450f3f5e10a8bf0967ceba751              812 main/binary-amd64/Packages.gz
